@@ -103,10 +103,11 @@ class PasswordResetRequest(Base, Auditable):
     ip_address = Column(String(45), nullable=True)
 
 
-class AuditLog(Base, MultiTenant):
+class AuditLog(Base):
     __tablename__ = "audit_logs"
 
     id = Column(Integer, primary_key=True, index=True)
+    scheme_id = Column(Integer, nullable=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     timestamp = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
     entity_type = Column(String(100), nullable=False, index=True)
