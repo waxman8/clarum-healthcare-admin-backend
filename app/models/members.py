@@ -63,9 +63,11 @@ class Dependant(Base):
     dependant_code = Column(String(10), nullable=False)
     effective_from = Column(Date, nullable=True)
     effective_to = Column(Date, nullable=True)
+    termination_reason_id = Column(Integer, ForeignKey("dependant_termination_reasons.id"), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     member = sa_relationship("Member", back_populates="dependants")
+    termination_reason = sa_relationship("DependantTerminationReason")
 
 
 class BenefitLimit(Base):

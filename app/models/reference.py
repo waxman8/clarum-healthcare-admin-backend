@@ -65,6 +65,16 @@ class ConsentPurpose(Base):
     is_active = Column(Boolean, default=True)
 
 
+class DependantTerminationReason(Base):
+    __tablename__ = "dependant_termination_reasons"
+
+    id = Column(Integer, primary_key=True, index=True)
+    scheme_id = Column(Integer, nullable=True, index=True)
+    code = Column(String(50), nullable=False)
+    description = Column(String(255), nullable=False)
+    is_active = Column(Boolean, default=True)
+
+
 class PlanOption(Base):
     __tablename__ = "plan_options"
 
