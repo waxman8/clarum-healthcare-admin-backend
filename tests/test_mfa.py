@@ -18,13 +18,14 @@ from app.auth.security import get_password_hash
 # Helpers
 # ---------------------------------------------------------------------------
 
-async def _create_mfa_user(db: AsyncSession, email: str = "mfa@test.co.za") -> User:
+async def _create_mfa_user(db: AsyncSession, scheme_id: int, email: str = "mfa@test.co.za") -> User:
     """Create a fresh user with no MFA enabled."""
     user = User(
         email=email,
         full_name="MFA Test User",
         hashed_password=get_password_hash("TestPass@1234"),
         role="scheme_admin",
+        scheme_id=scheme_id,
         is_active=True,
     )
     db.add(user)
@@ -54,9 +55,9 @@ async def _get_auth_headers(client: AsyncClient, email: str, password: str) -> d
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_mfa_setup_returns_otpauth_url(client: AsyncClient, db: AsyncSession):
+async def test_mfa_setup_returns_otpauth_url(client: AsyncClient, db: AsyncSession, seed_scheme):
     """POST /auth/mfa/setup returns an otpauth:// URL and a base32 secret."""
-    await _create_mfa_user(db, "setup@test.co.za")
+    await _create_mfa_user(db, seed_scheme.id, "setup@test.co.za")
     headers = await _get_auth_headers(client, "setup@test.co.za", "TestPass@1234")
 
     resp = await client.post("/api/v1/auth/mfa/setup", headers=headers)
@@ -68,9 +69,9 @@ async def test_mfa_setup_returns_otpauth_url(client: AsyncClient, db: AsyncSessi
 
 
 @pytest.mark.asyncio
-async def test_mfa_verify_activates_mfa_and_returns_recovery_codes(client: AsyncClient, db: AsyncSession):
+async def test_mfa_verify_activates_mfa_and_returns_recovery_codes(client: AsyncClient, db: AsyncSession, seed_scheme):
     """POST /auth/mfa/verify with a valid code enables MFA and returns 10 recovery codes."""
-    await _create_mfa_user(db, "verify@test.co.za")
+    await _create_mfa_user(db, seed_scheme.id, "verify@test.co.za")
     headers = await _get_auth_headers(client, "verify@test.co.za", "TestPass@1234")
 
     # Get a fresh secret
@@ -99,9 +100,9 @@ async def test_mfa_verify_activates_mfa_and_returns_recovery_codes(client: Async
 
 
 @pytest.mark.asyncio
-async def test_mfa_verify_wrong_code_rejected(client: AsyncClient, db: AsyncSession):
+async def test_mfa_verify_wrong_code_rejected(client: AsyncClient, db: AsyncSession, seed_scheme):
     """POST /auth/mfa/verify with a wrong code returns 400."""
-    await _create_mfa_user(db, "wrongcode@test.co.za")
+    await _create_mfa_user(db, seed_scheme.id, "wrongcode@test.co.za")
     headers = await _get_auth_headers(client, "wrongcode@test.co.za", "TestPass@1234")
 
     setup_resp = await client.post("/api/v1/auth/mfa/setup", headers=headers)
@@ -116,9 +117,9 @@ async def test_mfa_verify_wrong_code_rejected(client: AsyncClient, db: AsyncSess
 
 
 @pytest.mark.asyncio
-async def test_login_with_mfa_enabled_returns_mfa_required(client: AsyncClient, db: AsyncSession):
+async def test_login_with_mfa_enabled_returns_mfa_required(client: AsyncClient, db: AsyncSession, seed_scheme):
     """POST /auth/login for a user with MFA enabled returns mfa_required + pre_auth_mfa_token."""
-    await _create_mfa_user(db, "mfalogin@test.co.za")
+    await _create_mfa_user(db, seed_scheme.id, "mfalogin@test.co.za")
     headers = await _get_auth_headers(client, "mfalogin@test.co.za", "TestPass@1234")
 
     # Enable MFA
@@ -140,9 +141,9 @@ async def test_login_with_mfa_enabled_returns_mfa_required(client: AsyncClient, 
 
 
 @pytest.mark.asyncio
-async def test_mfa_challenge_success_returns_jwt(client: AsyncClient, db: AsyncSession):
+async def test_mfa_challenge_success_returns_jwt(client: AsyncClient, db: AsyncSession, seed_scheme):
     """POST /auth/mfa/challenge with a valid TOTP code returns access + refresh tokens."""
-    await _create_mfa_user(db, "challenge@test.co.za")
+    await _create_mfa_user(db, seed_scheme.id, "challenge@test.co.za")
     headers = await _get_auth_headers(client, "challenge@test.co.za", "TestPass@1234")
 
     setup_resp = await client.post("/api/v1/auth/mfa/setup", headers=headers)
@@ -168,9 +169,9 @@ async def test_mfa_challenge_success_returns_jwt(client: AsyncClient, db: AsyncS
 
 
 @pytest.mark.asyncio
-async def test_mfa_challenge_wrong_code_increments_fail_count(client: AsyncClient, db: AsyncSession):
+async def test_mfa_challenge_wrong_code_increments_fail_count(client: AsyncClient, db: AsyncSession, seed_scheme):
     """POST /auth/mfa/challenge with a wrong code increments totp_fail_count."""
-    await _create_mfa_user(db, "failcount@test.co.za")
+    await _create_mfa_user(db, seed_scheme.id, "failcount@test.co.za")
     headers = await _get_auth_headers(client, "failcount@test.co.za", "TestPass@1234")
 
     setup_resp = await client.post("/api/v1/auth/mfa/setup", headers=headers)
@@ -198,9 +199,9 @@ async def test_mfa_challenge_wrong_code_increments_fail_count(client: AsyncClien
 
 
 @pytest.mark.asyncio
-async def test_mfa_challenge_lockout_after_5_failures(client: AsyncClient, db: AsyncSession):
+async def test_mfa_challenge_lockout_after_5_failures(client: AsyncClient, db: AsyncSession, seed_scheme):
     """5 consecutive wrong codes lock the account for 15 minutes."""
-    await _create_mfa_user(db, "lockout@test.co.za")
+    await _create_mfa_user(db, seed_scheme.id, "lockout@test.co.za")
     headers = await _get_auth_headers(client, "lockout@test.co.za", "TestPass@1234")
 
     setup_resp = await client.post("/api/v1/auth/mfa/setup", headers=headers)
@@ -236,9 +237,9 @@ async def test_mfa_challenge_lockout_after_5_failures(client: AsyncClient, db: A
 
 
 @pytest.mark.asyncio
-async def test_mfa_challenge_recovery_code_works_once(client: AsyncClient, db: AsyncSession):
+async def test_mfa_challenge_recovery_code_works_once(client: AsyncClient, db: AsyncSession, seed_scheme):
     """A recovery code can be used once; second use is rejected."""
-    await _create_mfa_user(db, "recovery@test.co.za")
+    await _create_mfa_user(db, seed_scheme.id, "recovery@test.co.za")
     headers = await _get_auth_headers(client, "recovery@test.co.za", "TestPass@1234")
 
     setup_resp = await client.post("/api/v1/auth/mfa/setup", headers=headers)
@@ -278,9 +279,9 @@ async def test_mfa_challenge_recovery_code_works_once(client: AsyncClient, db: A
 
 
 @pytest.mark.asyncio
-async def test_mfa_disable_requires_password_and_totp(client: AsyncClient, db: AsyncSession):
+async def test_mfa_disable_requires_password_and_totp(client: AsyncClient, db: AsyncSession, seed_scheme):
     """POST /auth/mfa/disable requires correct password + fresh TOTP."""
-    await _create_mfa_user(db, "disable@test.co.za")
+    await _create_mfa_user(db, seed_scheme.id, "disable@test.co.za")
     headers = await _get_auth_headers(client, "disable@test.co.za", "TestPass@1234")
 
     setup_resp = await client.post("/api/v1/auth/mfa/setup", headers=headers)
@@ -315,9 +316,9 @@ async def test_mfa_disable_requires_password_and_totp(client: AsyncClient, db: A
 
 
 @pytest.mark.asyncio
-async def test_mfa_regenerate_recovery_codes(client: AsyncClient, db: AsyncSession):
+async def test_mfa_regenerate_recovery_codes(client: AsyncClient, db: AsyncSession, seed_scheme):
     """POST /auth/mfa/recovery-codes/regenerate returns 10 new codes."""
-    await _create_mfa_user(db, "regen@test.co.za")
+    await _create_mfa_user(db, seed_scheme.id, "regen@test.co.za")
     headers = await _get_auth_headers(client, "regen@test.co.za", "TestPass@1234")
 
     setup_resp = await client.post("/api/v1/auth/mfa/setup", headers=headers)
