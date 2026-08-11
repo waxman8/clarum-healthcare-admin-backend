@@ -2,7 +2,7 @@ from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, T
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.database import Base
-from app.constants import PasswordResetTokenStatus
+from app.constants import PasswordResetTokenStatus, PortalTokenStatus
 from app.models.mixins import MultiTenant, Auditable
 
 
@@ -101,6 +101,21 @@ class PasswordResetRequest(Base, Auditable):
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String(255), index=True, nullable=False)
     ip_address = Column(String(45), nullable=True)
+
+
+class MemberPortalToken(Base, Auditable):
+    __tablename__ = "member_portal_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    member_id = Column(Integer, ForeignKey("members.id"), nullable=False, index=True)
+    email = Column(String(255), index=True, nullable=False)
+    token_hash = Column(String(255), unique=True, nullable=False)
+    status = Column(String(50), nullable=False, default=PortalTokenStatus.PENDING)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    ip_address = Column(String(45), nullable=True)
+
+    member = relationship("Member")
 
 
 class AuditLog(Base, MultiTenant):

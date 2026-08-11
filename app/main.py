@@ -1,4 +1,3 @@
-import asyncio
 from contextlib import asynccontextmanager
 import logging
 
@@ -19,6 +18,7 @@ from app.routers import broker_commission_scale, broker_appointment_allocation
 from app.routers import member_employer_history
 from app.routers import recovery_cases
 from app.routers import beneficiary_nomination
+from app.routers import member_portal
 # Import all models so SQLAlchemy Base.metadata and Alembic see every table
 from app.models import auth as auth_models  # noqa: F401
 from app.models import members as member_models  # noqa: F401
@@ -33,12 +33,10 @@ from app.models import intermediaries as intermediary_models  # noqa: F401
 from app.models import recovery as recovery_models  # noqa: F401
 
 def run_migrations():
-    """Run Alembic migrations synchronously."""
+    """Run Alembic migrations before the API starts accepting requests."""
     import os
+    import subprocess
     import sys
-    from alembic.config import Config
-    from alembic import command
-    from alembic.script import ScriptDirectory
     print("\n" + "="*50)
     print("STARTUP: DATABASE MIGRATION CHECK")
     print("="*50)
@@ -46,19 +44,15 @@ def run_migrations():
     try:
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         ini_path = os.path.join(base_dir, "alembic.ini")
-        alembic_cfg = Config(ini_path)
-        alembic_cfg.set_main_option("script_location", os.path.join(base_dir, "alembic"))
-        
-        # Get current and head revisions for logging
-        script = ScriptDirectory.from_config(alembic_cfg)
-        head_revision = script.get_current_head()
-        
-        # Let Alembic handle the upgrade process. It will automatically check
-        # if migrations are needed and handle the async engine correctly
-        # via the logic defined in alembic/env.py
-        print(f"Target Head Revision: {head_revision}")
         print("Running migrations (if necessary)...")
-        command.upgrade(alembic_cfg, "head")
+        # Alembic's environment cannot safely share Uvicorn's running event
+        # loop (or its worker thread).  A separate process has no active loop
+        # and works consistently for both SQLite and async PostgreSQL URLs.
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", ini_path, "upgrade", "head"],
+            cwd=base_dir,
+            check=True,
+        )
         print("DATABASE MIGRATION PROCESS COMPLETE")
             
     except Exception as e:
@@ -78,10 +72,11 @@ def run_migrations():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Run migrations in a separate thread to avoid blocking the main event loop
-    # and to allow asyncio.run() to work inside alembic/env.py
-    loop = asyncio.get_event_loop()
-    await loop.run_in_executor(None, run_migrations)
+    # Alembic's SQLite migration context is thread-bound.  Running it in an
+    # executor leaves startup waiting indefinitely, which makes the frontend
+    # proxy return 502.  The migration check is short and must finish before
+    # the API accepts requests, so run it in this startup context.
+    run_migrations()
     yield
 
 
@@ -152,6 +147,7 @@ app.include_router(member_employer_history.router)
 app.include_router(recovery_cases.router)
 app.include_router(beneficiary_nomination.router)
 app.include_router(audit_log.router)
+app.include_router(member_portal.router)
 
 
 @app.get("/health")

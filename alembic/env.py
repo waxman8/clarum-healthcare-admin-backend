@@ -1,6 +1,6 @@
 import asyncio
 from logging.config import fileConfig
-from sqlalchemy import pool
+from sqlalchemy import create_engine, pool
 from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
@@ -78,6 +78,19 @@ async def run_async_migrations() -> None:
 
 
 def run_migrations_online() -> None:
+    # Alembic runs synchronously.  Using the synchronous SQLite driver here
+    # avoids aiosqlite startup deadlocks while the application continues to use
+    # its async engine at request time.
+    if settings.is_sqlite:
+        sync_url = settings.DATABASE_URL.replace("sqlite+aiosqlite://", "sqlite://", 1)
+        connectable = create_engine(sync_url, poolclass=pool.NullPool)
+        try:
+            with connectable.connect() as connection:
+                do_run_migrations(connection)
+        finally:
+            connectable.dispose()
+        return
+
     asyncio.run(run_async_migrations())
 
 
