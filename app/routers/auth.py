@@ -49,7 +49,7 @@ from app.schemas.auth import (
 )
 from app.constants import PasswordResetTokenStatus, MfaAuditAction
 from app.auth.security import verify_password, create_access_token, create_refresh_token, decode_token, get_password_hash
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, _effective_scheme_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -368,8 +368,15 @@ async def reset_password(
     user.hashed_password = get_password_hash(payload.new_password)
     user.must_reset_password = False
 
+    memberships_result = await db.execute(
+        select(UserSchemeMembership).where(UserSchemeMembership.user_id == user.id).where(UserSchemeMembership.is_active == True)
+    )
+    memberships = memberships_result.scalars().all()
+    scheme_id = memberships[0].scheme_id if len(memberships) == 1 else user.scheme_id
+
     audit = AuditLog(
         user_id=user.id,
+        scheme_id=scheme_id,
         entity_type="user",
         entity_id=user.id,
         action="password_reset",
@@ -380,12 +387,6 @@ async def reset_password(
     db.add(audit)
 
     await db.flush()
-
-    memberships_result = await db.execute(
-        select(UserSchemeMembership).where(UserSchemeMembership.user_id == user.id).where(UserSchemeMembership.is_active == True)
-    )
-    memberships = memberships_result.scalars().all()
-    scheme_id = memberships[0].scheme_id if len(memberships) == 1 else user.scheme_id
 
     token_data = {"sub": str(user.id)}
     if scheme_id is not None:
@@ -592,6 +593,7 @@ async def mfa_verify(
 
     audit = AuditLog(
         user_id=current_user.id,
+        scheme_id=_effective_scheme_id(current_user),
         entity_type="user",
         entity_id=current_user.id,
         action=MfaAuditAction.ENABLED,
@@ -628,6 +630,7 @@ async def mfa_disable(
 
     audit = AuditLog(
         user_id=current_user.id,
+        scheme_id=_effective_scheme_id(current_user),
         entity_type="user",
         entity_id=current_user.id,
         action=MfaAuditAction.DISABLED,
@@ -685,6 +688,7 @@ async def mfa_challenge(
             user.totp_lockout_until = _utc_now() + timedelta(minutes=15)
             audit = AuditLog(
                 user_id=user.id,
+                scheme_id=user.scheme_id,
                 entity_type="user",
                 entity_id=user.id,
                 action=MfaAuditAction.LOCKED_OUT,
@@ -697,6 +701,7 @@ async def mfa_challenge(
             )
         audit = AuditLog(
             user_id=user.id,
+            scheme_id=user.scheme_id,
             entity_type="user",
             entity_id=user.id,
             action=MfaAuditAction.CHALLENGE_FAILED,
@@ -717,6 +722,7 @@ async def mfa_challenge(
 
     audit = AuditLog(
         user_id=user.id,
+        scheme_id=user.scheme_id,
         entity_type="user",
         entity_id=user.id,
         action=MfaAuditAction.CHALLENGE_SUCCESS,
@@ -781,7 +787,6 @@ async def mfa_regenerate_recovery_codes(
 
     audit = AuditLog(
         user_id=current_user.id,
-        scheme_id=current_user.scheme_id,
         entity_type="user",
         entity_id=current_user.id,
         action=MfaAuditAction.CODES_REGENERATED,

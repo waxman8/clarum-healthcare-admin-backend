@@ -5,6 +5,7 @@ from sqlalchemy import select
 from typing import Optional
 from app.database import get_db
 from app.models.auth import User
+from app.utils.audit_context import set_current_user
 from app.auth.security import decode_token
 from app.constants import Role
 
@@ -37,6 +38,7 @@ async def get_current_user(
     # Attach session-scoped scheme_id from JWT (non-mapped attribute — safe from SQLAlchemy autoflush)
     scheme_id_from_token = payload.get("scheme_id")
     user._session_scheme_id = int(scheme_id_from_token) if scheme_id_from_token is not None else None
+    set_current_user(user)
 
     return user
 
