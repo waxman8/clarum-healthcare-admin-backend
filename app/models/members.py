@@ -44,16 +44,13 @@ class Member(Base):
     chronic_registrations = sa_relationship("ChronicRegistration", back_populates="member")
     disputes = sa_relationship("Dispute", back_populates="member")
     communication_preferences = sa_relationship("MemberCommunicationPreference", back_populates="member")
-<<<<<<< HEAD
     nominees = sa_relationship(
         "MemberNominee",
         primaryjoin="MemberNominee.member_id == Member.id",
         foreign_keys="[MemberNominee.member_id]",
         back_populates="member"
     )
-=======
     consents = sa_relationship("MemberConsent", back_populates="member")
->>>>>>> main
 
 
 class Dependant(Base):

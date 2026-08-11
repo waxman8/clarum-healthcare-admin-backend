@@ -1,7 +1,7 @@
 """add_member_nominees
 
 Revision ID: e12f8651d10f
-Revises: 6dc4976b4d5f
+Revises: 855d1dd2594c
 Create Date: 2026-07-28 20:04:20.465716
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = 'e12f8651d10f'
-down_revision: Union[str, None] = '6dc4976b4d5f'
+down_revision: Union[str, None] = '855d1dd2594c'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
