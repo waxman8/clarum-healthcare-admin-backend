@@ -781,6 +781,7 @@ async def mfa_regenerate_recovery_codes(
 
     audit = AuditLog(
         user_id=current_user.id,
+        scheme_id=current_user.scheme_id,
         entity_type="user",
         entity_id=current_user.id,
         action=MfaAuditAction.CODES_REGENERATED,
