@@ -105,6 +105,7 @@ class BrokerCommissionScaleService:
         
         audit = AuditLog(
             user_id=user_id,
+            scheme_id=scheme_id,
             entity_type="BrokerCommissionScale",
             entity_id=obj.id,
             action="CREATE",
@@ -136,6 +137,7 @@ class BrokerCommissionScaleService:
         import json
         audit = AuditLog(
             user_id=user_id,
+            scheme_id=scheme_id,
             entity_type="BrokerCommissionScale",
             entity_id=obj.id,
             action="UPDATE",
@@ -155,6 +157,7 @@ class BrokerCommissionScaleService:
         if deleted:
             audit = AuditLog(
                 user_id=user_id,
+                scheme_id=scheme_id,
                 entity_type="BrokerCommissionScale",
                 entity_id=item_id,
                 action="DELETE"
