@@ -18,6 +18,7 @@ class Role:
     FINANCE_ADMIN = "finance_admin"
     CALL_CENTRE_AGENT = "call_centre_agent"
     INFO_OFFICER = "information_officer"
+    MEMBER = "member"
 
     ALL = [
         SUPER_ADMIN,
@@ -27,6 +28,7 @@ class Role:
         FINANCE_OFFICER,
         CALL_CENTRE_AGENT,
         INFO_OFFICER,
+        MEMBER,
     ]
 
     # Common permission groups
@@ -138,6 +140,12 @@ class AuthStatus:
 
 
 class PasswordResetTokenStatus:
+    PENDING = "pending"
+    USED = "used"
+    EXPIRED = "expired"
+
+
+class PortalTokenStatus:
     PENDING = "pending"
     USED = "used"
     EXPIRED = "expired"

@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
     FRONTEND_URL: str = "http://localhost:5173"
+    # Local-only convenience for the mock messaging gateway. Never enable this
+    # for a shared or production database.
+    DEV_AUTO_FILL_MAGIC_LINK_TOKEN: bool = True
     # 32-byte hex key for AES-256-GCM encryption of TOTP secrets
     # Generate with: python -c "import secrets; print(secrets.token_hex(32))"
     MFA_ENCRYPTION_KEY: str = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -29,6 +32,10 @@ class Settings(BaseSettings):
     @property
     def is_sqlite(self) -> bool:
         return self.DATABASE_URL.startswith("sqlite")
+
+    @property
+    def expose_dev_magic_link_token(self) -> bool:
+        return self.is_sqlite and self.DEV_AUTO_FILL_MAGIC_LINK_TOKEN
 
 
 settings = Settings()

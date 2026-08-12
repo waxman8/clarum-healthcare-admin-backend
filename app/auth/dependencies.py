@@ -5,11 +5,13 @@ from sqlalchemy import select
 from typing import Optional
 from app.database import get_db
 from app.models.auth import User
+from app.models.members import Member
 from app.utils.audit_context import set_current_user
 from app.auth.security import decode_token
 from app.constants import Role
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+oauth2_portal_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/portal/auth/verify", auto_error=False)
 
 ROLE_HIERARCHY = Role.ALL
 
@@ -26,11 +28,21 @@ async def get_current_user(
     payload = decode_token(token)
     if payload is None:
         raise credentials_exception
-    user_id: int = payload.get("sub")
+    
+    # Reject member portal tokens on admin endpoints
+    if payload.get("aud") == "portal" or payload.get("type") == "member_portal":
+        raise credentials_exception
+
+    user_id = payload.get("sub")
     if user_id is None:
         raise credentials_exception
 
-    result = await db.execute(select(User).where(User.id == int(user_id)))
+    try:
+        user_id_int = int(user_id)
+    except (ValueError, TypeError):
+        raise credentials_exception
+
+    result = await db.execute(select(User).where(User.id == user_id_int))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
         raise credentials_exception
@@ -41,6 +53,43 @@ async def get_current_user(
     set_current_user(user)
 
     return user
+
+
+async def get_current_portal_member(
+    token: Optional[str] = Depends(oauth2_portal_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> Member:
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate member portal credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if not token:
+        raise credentials_exception
+
+    payload = decode_token(token)
+    if payload is None or payload.get("aud") != "portal":
+        raise credentials_exception
+
+    sub = str(payload.get("sub", ""))
+    if sub.startswith("member_"):
+        member_id_str = sub.replace("member_", "")
+    elif payload.get("member_id"):
+        member_id_str = str(payload.get("member_id"))
+    else:
+        member_id_str = sub
+
+    try:
+        member_id = int(member_id_str)
+    except (ValueError, TypeError):
+        raise credentials_exception
+
+    result = await db.execute(select(Member).where(Member.id == member_id))
+    member = result.scalar_one_or_none()
+    if member is None or member.status in ["cancelled", "terminated"]:
+        raise credentials_exception
+
+    return member
 
 
 def _effective_scheme_id(current_user: User) -> Optional[int]:
