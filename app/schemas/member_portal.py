@@ -66,6 +66,7 @@ class PortalClaimResponse(BaseModel):
     total_approved_cents: int
     member_liability_cents: int
     created_at: datetime
+    provider_name: Optional[str] = None
     lines: List[PortalClaimLineResponse] = []
 
     class Config:

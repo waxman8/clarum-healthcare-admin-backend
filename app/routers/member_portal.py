@@ -120,7 +120,7 @@ async def get_portal_claims(
     offset = (page - 1) * page_size
     stmt = (
         select(Claim)
-        .options(selectinload(Claim.lines))
+        .options(selectinload(Claim.lines), selectinload(Claim.provider))
         .where(Claim.member_id == current_member.id)
         .order_by(Claim.created_at.desc())
         .offset(offset)
@@ -152,6 +152,7 @@ async def get_portal_claims(
                 total_approved_cents=c.total_approved or 0,
                 member_liability_cents=c.total_member_liability or 0,
                 created_at=c.created_at,
+                provider_name=(c.provider.trading_name if c.provider else None),
                 lines=line_responses,
             )
         )

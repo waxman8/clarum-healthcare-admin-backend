@@ -214,6 +214,7 @@ async def test_get_portal_benefits_and_claims(
     assert c_data[0]["service_date"] == "2026-02-01"
     assert c_data[0]["total_billed_cents"] == 12_500
     assert c_data[0]["lines"][0]["approved_cents"] == 10_000
+    assert c_data[0]["provider_name"] == seed_provider.trading_name
 
 
 @pytest.mark.asyncio
