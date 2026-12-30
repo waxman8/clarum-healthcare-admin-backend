@@ -1,8 +1,9 @@
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, Date, func
+from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, Date, Text, func
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.constants import ClaimSource
 from app.database import Base
+from app.models.mixins import Auditable, MultiTenant
 
 
 class Claim(Base):
@@ -66,3 +67,19 @@ class ClaimLine(Base):
 
     claim = relationship("Claim", back_populates="lines")
     nappi = relationship("NappiCode")
+
+
+class ClaimHold(Base, MultiTenant, Auditable):
+    __tablename__ = "claim_holds"
+
+    id = Column(Integer, primary_key=True, index=True)
+    claim_id = Column(Integer, nullable=False, index=True)  # logical FK -> claims
+    reason = Column(String(30), nullable=False)
+    notes = Column(Text, nullable=True)
+    held_by_user_id = Column(Integer, nullable=True)  # NULL for system holds
+    held_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    released_by_user_id = Column(Integer, nullable=True)
+    released_at = Column(DateTime(timezone=True), nullable=True)
+    resolution = Column(String(30), nullable=True)
+    release_reason = Column(String(500), nullable=True)
+    release_notes = Column(Text, nullable=True)

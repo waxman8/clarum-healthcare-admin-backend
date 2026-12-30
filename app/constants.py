@@ -41,6 +41,7 @@ class Role:
     CAN_VIEW_AUDIT_LOG = [SUPER_ADMIN, SCHEME_ADMIN]
     CAN_RECORD_CONSENT = [SUPER_ADMIN, SCHEME_ADMIN, CALL_CENTRE_AGENT, INFO_OFFICER]
     CAN_MANAGE_NOMINEES = [SUPER_ADMIN, SCHEME_ADMIN, CALL_CENTRE_AGENT]
+    CAN_HOLD_CLAIM = [SUPER_ADMIN, SCHEME_ADMIN, CLAIMS_PROCESSOR]
 
 
 # ---------------------------------------------------------------------------
@@ -106,6 +107,7 @@ class ClaimStatus:
     REJECTED = "rejected"
     PARTIAL = "partial"
     PAID = "paid"
+    HOLD = "hold"
 
 
 class ClaimSource:
@@ -115,6 +117,25 @@ class ClaimSource:
     SEED = "SEED"
 
     ALL = [API_MANUAL, MEMBER_SUBMISSION, SWITCH_BATCH, SEED]
+
+
+class ClaimHoldReason:
+    DUPLICATE_SUSPECTED = "DUPLICATE_SUSPECTED"
+    MISSING_DOCS = "MISSING_DOCS"
+    CLINICAL_REVIEW = "CLINICAL_REVIEW"
+    FRAUD_SUSPECTED = "FRAUD_SUSPECTED"
+    PROVIDER_DISPUTE = "PROVIDER_DISPUTE"
+    OTHER = "OTHER"
+
+    ALL = [DUPLICATE_SUSPECTED, MISSING_DOCS, CLINICAL_REVIEW, FRAUD_SUSPECTED, PROVIDER_DISPUTE, OTHER]
+
+
+class ClaimHoldResolution:
+    PROCEED = "PROCEED"
+    REJECT = "REJECT"
+
+    ALL = [PROCEED, REJECT]
+    REJECTION_CODE = "HOLD_REJECT"
 
 
 class RecoveryType:
@@ -266,11 +287,13 @@ class AuditAction:
     OVERRIDE = "OVERRIDE"
     RESOLVE = "RESOLVE"
     DECIDE = "DECIDE"
+    HOLD = "HOLD"
+    RELEASE = "RELEASE"
 
     ALL = [
         CREATE, UPDATE, DELETE, TRANSITION, LOGIN, LOGOUT,
         ROLE_CHANGE, ACTIVATE, DEACTIVATE, NAME_CHANGE, RESET,
-        ADJUDICATE, OVERRIDE, RESOLVE, DECIDE
+        ADJUDICATE, OVERRIDE, RESOLVE, DECIDE, HOLD, RELEASE
     ]
 # MFA audit actions
 # ---------------------------------------------------------------------------

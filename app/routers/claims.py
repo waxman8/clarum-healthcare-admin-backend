@@ -18,7 +18,10 @@ from app.schemas.claims import (
 from app.auth.dependencies import get_current_user, _effective_scheme_id
 from app.services.claim_ingest_service import ClaimIngestService
 from app.services.rules_engine import run_rules_engine, run_full_adjudication
-from app.constants import Role, ClaimSource, ClaimStatus, AuditAction
+from app.constants import Role, ClaimSource, ClaimStatus, AuditAction, ClaimHoldReason, ClaimHoldResolution
+from app.schemas.claim_holds import ClaimHoldCreate, ClaimHoldRead, ClaimReleaseRequest
+from app.repositories.claim_hold import ClaimHoldRepository, open_hold_claim_ids
+from app.services.claim_hold_service import ClaimHoldService
 from app.repositories import ClaimRepository
 
 import logging
@@ -50,6 +53,7 @@ async def list_claims(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     status: Optional[str] = None,
+    hold_reason: Optional[str] = None,
     member_id: Optional[int] = None,
     dependant_id: Optional[int] = None,
     provider_id: Optional[int] = None,
@@ -67,6 +71,10 @@ async def list_claims(
         query = query.where(Claim.scheme_id == _sid)
     if status:
         query = query.where(Claim.status == status)
+    if hold_reason:
+        if hold_reason not in ClaimHoldReason.ALL:
+            raise HTTPException(status_code=400, detail="Invalid hold reason")
+        query = query.where(Claim.id.in_(open_hold_claim_ids(hold_reason, _sid)))
     if member_id:
         query = query.where(Claim.member_id == member_id)
     if dependant_id:
@@ -85,6 +93,8 @@ async def list_claims(
         base_count = base_count.where(Claim.scheme_id == _sid)
     if status:
         base_count = base_count.where(Claim.status == status)
+    if hold_reason:
+        base_count = base_count.where(Claim.id.in_(open_hold_claim_ids(hold_reason, _sid)))
     if member_id:
         base_count = base_count.where(Claim.member_id == member_id)
     if dependant_id:
@@ -208,6 +218,60 @@ async def adjudicate_claim(
 
     background_tasks.add_task(_run_adjudication_background, claim_id, current_user.id)
     return {"claim_id": claim_id, "status": ClaimStatus.IN_ADJUDICATION, "message": "Adjudication queued"}
+
+
+def get_hold_service(db: AsyncSession = Depends(get_db)) -> ClaimHoldService:
+    return ClaimHoldService(ClaimHoldRepository(db), ClaimRepository(db))
+
+
+def _require_hold_role(current_user: User) -> None:
+    if current_user.role not in Role.CAN_HOLD_CLAIM:
+        raise HTTPException(status_code=403, detail="Not authorised to hold or release claims")
+
+
+@router.post("/{claim_id}/hold", response_model=ClaimHoldRead)
+async def hold_claim(
+    claim_id: int,
+    payload: ClaimHoldCreate,
+    service: ClaimHoldService = Depends(get_hold_service),
+    current_user: User = Depends(get_current_user),
+):
+    _require_hold_role(current_user)
+    claim = await service.get_claim(claim_id, _effective_scheme_id(current_user))
+    return await service.hold(claim, payload.reason, payload.notes, current_user)
+
+
+@router.post("/{claim_id}/release", response_model=ClaimHoldRead)
+async def release_claim(
+    claim_id: int,
+    payload: ClaimReleaseRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    service: ClaimHoldService = Depends(get_hold_service),
+    current_user: User = Depends(get_current_user),
+):
+    _require_hold_role(current_user)
+    claim = await service.get_claim(claim_id, _effective_scheme_id(current_user))
+    if payload.action == ClaimHoldResolution.PROCEED:
+        hold = await service.release_and_proceed(claim, current_user, payload.notes, payload.reason)
+        # Commit before queueing so the background session sees the released claim.
+        await db.commit()
+        background_tasks.add_task(_run_adjudication_background, claim_id, current_user.id)
+        return hold
+    if payload.action == ClaimHoldResolution.REJECT:
+        return await service.release_and_reject(claim, current_user, payload.reason, payload.notes)
+    raise HTTPException(status_code=400, detail="Invalid release action")
+
+
+@router.get("/{claim_id}/holds", response_model=list[ClaimHoldRead])
+async def list_claim_holds(
+    claim_id: int,
+    service: ClaimHoldService = Depends(get_hold_service),
+    current_user: User = Depends(get_current_user),
+):
+    _require_hold_role(current_user)
+    claim = await service.get_claim(claim_id, _effective_scheme_id(current_user))
+    return await service.list_holds(claim)
 
 
 @router.post("/{claim_id}/override", response_model=ClaimResponse)

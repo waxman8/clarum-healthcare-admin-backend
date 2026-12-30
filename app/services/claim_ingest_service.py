@@ -15,6 +15,7 @@ from app.auth.dependencies import _effective_scheme_id
 from app.constants import ClaimSource, ClaimStatus
 from app.models.auth import User
 from app.models.claims import Claim, ClaimLine
+from app.models.members import Dependant, Member
 from app.models.reference import ICD10Code, TariffCode
 from app.schemas.claims import ClaimCreate
 
@@ -44,6 +45,21 @@ class ClaimIngestService:
         scheme_id = _effective_scheme_id(current_user)
         if scheme_id is not None and scheme_id != payload.scheme_id:
             raise HTTPException(status_code=404, detail="Scheme not found")
+
+        member_result = await db.execute(
+            select(Member.id).where(Member.id == payload.member_id, Member.scheme_id == payload.scheme_id)
+        )
+        if member_result.scalar_one_or_none() is None:
+            raise HTTPException(status_code=404, detail="Member not found")
+
+        if payload.dependant_id is not None:
+            dependant_result = await db.execute(
+                select(Dependant.id).where(
+                    Dependant.id == payload.dependant_id, Dependant.member_id == payload.member_id
+                )
+            )
+            if dependant_result.scalar_one_or_none() is None:
+                raise HTTPException(status_code=404, detail="Dependant not found")
 
         # Claim numbers are globally unique, so the sequence spans all schemes.
         count_result = await db.execute(select(func.count(Claim.id)))
