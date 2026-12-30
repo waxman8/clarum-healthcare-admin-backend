@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_
 from sqlalchemy.orm import selectinload
 from typing import Optional
@@ -7,7 +7,7 @@ import math
 import json
 from datetime import datetime, timezone, date
 
-from app.database import get_db, engine
+from app.database import get_db
 from app.models.claims import Claim
 from app.models.billing import ClaimAdjudicationLog
 from app.models.auth import User, AuditLog
@@ -47,7 +47,19 @@ async def create_claim(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return await ClaimIngestService().ingest(claim_data, current_user, ClaimSource.API_MANUAL, db)
+    claim = await ClaimIngestService().ingest(claim_data, current_user, ClaimSource.API_MANUAL, db)
+    claim_id = claim.id
+    user_id = current_user.id
+    # Persist the captured claim (and any duplicate hold) before adjudicating.
+    await db.commit()
+    if claim.status == ClaimStatus.RECEIVED and current_user.role in Role.CAN_ADJUDICATE:
+        await _run_adjudication(db, claim_id, user_id)
+    result = await db.execute(
+        load_claim_with_relations(db)
+        .where(Claim.id == claim_id)
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one()
 
 
 @router.get("", response_model=PaginatedClaimsResponse)
@@ -143,65 +155,96 @@ async def get_claim(
     return claim
 
 
-async def _run_adjudication_background(claim_id: int, user_id: int) -> None:
+async def _lock_claim(db: AsyncSession, claim_id: int) -> Optional[str]:
+    """Lock the claim row until the current transaction ends (PostgreSQL)."""
+    result = await db.execute(
+        select(Claim.status).where(Claim.id == claim_id).with_for_update()
+    )
+    return result.scalar_one_or_none()
+
+
+async def _run_adjudication(db: AsyncSession, claim_id: int, user_id: int) -> str:
     """
-    Background task: runs the full 7-stage adjudication pipeline in its own
-    DB session so the HTTP response is not blocked. Status transitions:
-      received → in_adjudication (set immediately on the request thread)
-      in_adjudication → approved | rejected | partial (set here)
+    Run the full 7-stage adjudication pipeline within the request.
+    The claim must already be durably committed. On failure, roll back the
+    adjudication changes and leave the claim in received so it can be retried.
     """
-    AsyncSession_ = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-    async with AsyncSession_() as db:
-        result = await db.execute(load_claim_with_relations(db).where(Claim.id == claim_id))
-        claim = result.scalar_one_or_none()
-        if not claim:
-            return
+    try:
+        status = await _lock_claim(db, claim_id)
+        if status is None:
+            raise HTTPException(status_code=404, detail="Claim not found")
+        if status not in [ClaimStatus.RECEIVED, ClaimStatus.IN_ADJUDICATION]:
+            return status
 
-        await run_full_adjudication(db=db, claim=claim, persist_logs=True)
+        async with db.begin_nested():
+            result = await db.execute(
+                load_claim_with_relations(db)
+                .where(Claim.id == claim_id)
+                .execution_options(populate_existing=True)
+            )
+            claim = result.scalar_one()
+            claim.status = ClaimStatus.IN_ADJUDICATION
+            claim.updated_at = datetime.now(timezone.utc)
+            await db.flush()
 
-        await db.refresh(claim)
-        total_approved = sum(line.approved_amount or 0 for line in claim.lines)
-        total_member_liability = sum(line.member_liability or 0 for line in claim.lines)
-        any_rejected = any((line.approved_amount or 0) == 0 for line in claim.lines)
-        all_approved = all((line.approved_amount or 0) > 0 for line in claim.lines)
+            await run_full_adjudication(db=db, claim=claim, persist_logs=True)
 
-        claim.total_approved = total_approved
-        claim.total_member_liability = total_member_liability
-        claim.total_scheme_liability = total_approved
+            total_approved = sum(line.approved_amount or 0 for line in claim.lines)
+            total_member_liability = sum(line.member_liability or 0 for line in claim.lines)
+            any_rejected = any((line.approved_amount or 0) == 0 for line in claim.lines)
+            all_approved = all((line.approved_amount or 0) > 0 for line in claim.lines)
 
-        if all_approved:
-            claim.status = ClaimStatus.APPROVED
-        elif any_rejected and total_approved == 0:
-            claim.status = ClaimStatus.REJECTED
-        else:
-            claim.status = ClaimStatus.PARTIAL
+            claim.total_approved = total_approved
+            claim.total_member_liability = total_member_liability
+            claim.total_scheme_liability = total_approved
 
-        claim.adjudicated_by = user_id
-        claim.adjudicated_at = datetime.now(timezone.utc)
-        claim.updated_at = datetime.now(timezone.utc)
+            if all_approved:
+                claim.status = ClaimStatus.APPROVED
+            elif any_rejected and total_approved == 0:
+                claim.status = ClaimStatus.REJECTED
+            else:
+                claim.status = ClaimStatus.PARTIAL
 
-        db.add(AuditLog(
-            user_id=user_id,
-            scheme_id=claim.scheme_id,
-            entity_type="claim",
-            entity_id=claim_id,
-            action=AuditAction.ADJUDICATE,
-            new_value=json.dumps({"status": claim.status, "total_approved": total_approved}),
-        ))
+            now = datetime.now(timezone.utc)
+            claim.adjudicated_by = user_id
+            claim.adjudicated_at = now
+            claim.updated_at = now
+            final_status = claim.status
+
+            db.add(AuditLog(
+                user_id=user_id,
+                scheme_id=claim.scheme_id,
+                entity_type="claim",
+                entity_id=claim_id,
+                action=AuditAction.ADJUDICATE,
+                new_value=json.dumps({"status": claim.status, "total_approved": total_approved}),
+            ))
+            await db.flush()
         await db.commit()
+        return final_status
+    except Exception:
+        logger.exception("Adjudication failed for claim %s; rolling back adjudication changes", claim_id)
+        await db.rollback()
+        status = await _lock_claim(db, claim_id)
+        if status == ClaimStatus.IN_ADJUDICATION:
+            result = await db.execute(select(Claim).where(Claim.id == claim_id))
+            claim = result.scalar_one()
+            claim.status = ClaimStatus.RECEIVED
+            claim.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+        return ClaimStatus.RECEIVED if status == ClaimStatus.IN_ADJUDICATION or status is None else status
 
 
 @router.post("/{claim_id}/adjudicate")
 async def adjudicate_claim(
     claim_id: int,
     adjudicate_data: ClaimAdjudicate,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
-    Enqueues adjudication as a background task. Returns 202 Accepted immediately.
-    Poll GET /claims/{id} to check when status moves from in_adjudication.
+    Runs adjudication within the request, including retries of received claims
+    and claims left in in_adjudication. GET /claims/{id} returns the same result.
     """
     if current_user.role not in Role.CAN_ADJUDICATE:
         raise HTTPException(status_code=403, detail="Not authorised to adjudicate claims")
@@ -210,16 +253,17 @@ async def adjudicate_claim(
     claim = await repo.get_by_id(claim_id, scheme_id=_effective_scheme_id(current_user))
     if not claim:
         raise HTTPException(status_code=404, detail="Claim not found")
-    if claim.status not in [ClaimStatus.RECEIVED, ClaimStatus.IN_ADJUDICATION]:
+    status = await _lock_claim(db, claim_id)
+    if status not in [ClaimStatus.RECEIVED, ClaimStatus.IN_ADJUDICATION]:
         raise HTTPException(status_code=400, detail="Claim cannot be adjudicated in its current status")
 
-    # Transition to in_adjudication immediately so concurrent requests are blocked
-    claim.status = ClaimStatus.IN_ADJUDICATION
-    claim.updated_at = datetime.now(timezone.utc)
-    await db.commit()
-
-    background_tasks.add_task(_run_adjudication_background, claim_id, current_user.id)
-    return {"claim_id": claim_id, "status": ClaimStatus.IN_ADJUDICATION, "message": "Adjudication queued"}
+    final_status = await _run_adjudication(db, claim_id, current_user.id)
+    message = (
+        "Adjudication failed; the claim can be retried"
+        if final_status == ClaimStatus.RECEIVED
+        else "Adjudication completed"
+    )
+    return {"claim_id": claim_id, "status": final_status, "message": message}
 
 
 def get_hold_service(db: AsyncSession = Depends(get_db)) -> ClaimHoldService:
@@ -235,19 +279,25 @@ def _require_hold_role(current_user: User) -> None:
 async def hold_claim(
     claim_id: int,
     payload: ClaimHoldCreate,
+    db: AsyncSession = Depends(get_db),
     service: ClaimHoldService = Depends(get_hold_service),
     current_user: User = Depends(get_current_user),
 ):
     _require_hold_role(current_user)
     claim = await service.get_claim(claim_id, _effective_scheme_id(current_user))
+    await _lock_and_refresh_status(db, claim)
     return await service.hold(claim, payload.reason, payload.notes, current_user)
+
+
+async def _lock_and_refresh_status(db: AsyncSession, claim: Claim) -> None:
+    await _lock_claim(db, claim.id)
+    await db.refresh(claim, attribute_names=["status"])
 
 
 @router.post("/{claim_id}/release", response_model=ClaimHoldRead)
 async def release_claim(
     claim_id: int,
     payload: ClaimReleaseRequest,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     service: ClaimHoldService = Depends(get_hold_service),
     current_user: User = Depends(get_current_user),
@@ -255,12 +305,18 @@ async def release_claim(
     _require_hold_role(current_user)
     claim = await service.get_claim(claim_id, _effective_scheme_id(current_user))
     if payload.action == ClaimHoldResolution.PROCEED:
+        user_id = current_user.id
+        await _lock_and_refresh_status(db, claim)
         hold = await service.release_and_proceed(claim, current_user, payload.notes, payload.reason)
-        # Commit before queueing so the background session sees the released claim.
+        # Persist the release first. If the request is interrupted, the claim
+        # remains received and can be adjudicated again.
+        claim.status = ClaimStatus.RECEIVED
         await db.commit()
-        background_tasks.add_task(_run_adjudication_background, claim_id, current_user.id)
-        return hold
+        hold_response = ClaimHoldRead.model_validate(hold)
+        await _run_adjudication(db, claim_id, user_id)
+        return hold_response
     if payload.action == ClaimHoldResolution.REJECT:
+        await _lock_and_refresh_status(db, claim)
         return await service.release_and_reject(claim, current_user, payload.reason, payload.notes)
     raise HTTPException(status_code=400, detail="Invalid release action")
 

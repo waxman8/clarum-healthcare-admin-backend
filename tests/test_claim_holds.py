@@ -19,11 +19,13 @@ async def claim(db_session, seed_member, seed_provider):
 @pytest.fixture
 def queued(monkeypatch):
     calls = []
+    real = claims_router._run_adjudication
 
-    async def fake(claim_id, user_id):
+    async def record(db, claim_id, user_id):
         calls.append((claim_id, user_id))
+        return await real(db, claim_id, user_id)
 
-    monkeypatch.setattr(claims_router, "_run_adjudication_background", fake)
+    monkeypatch.setattr(claims_router, "_run_adjudication", record)
     return calls
 
 
@@ -53,7 +55,9 @@ async def test_hold_and_release_proceed(client, db_session, claims_processor_hea
     assert body["resolution"] == ClaimHoldResolution.PROCEED
     assert body["release_notes"] == "Invoice received"
     assert body["released_at"]
-    assert await status_of(client, h, claim.id) == ClaimStatus.IN_ADJUDICATION
+    assert await status_of(client, h, claim.id) in {
+        ClaimStatus.APPROVED, ClaimStatus.REJECTED, ClaimStatus.PARTIAL
+    }
     assert queued == [(claim.id, seed_claims_processor_user.id)]
 
     holds = (await client.get(f"/api/v1/claims/{claim.id}/holds", headers=h)).json()
@@ -62,7 +66,7 @@ async def test_hold_and_release_proceed(client, db_session, claims_processor_hea
     actions = (await db_session.execute(
         select(AuditLog.action).where(AuditLog.entity_type == "claim", AuditLog.entity_id == claim.id).order_by(AuditLog.id)
     )).scalars().all()
-    assert actions == [AuditAction.HOLD, AuditAction.RELEASE]
+    assert actions == [AuditAction.HOLD, AuditAction.RELEASE, AuditAction.ADJUDICATE]
 
 
 async def test_release_reject_requires_reason(client, scheme_admin_headers, claim):
