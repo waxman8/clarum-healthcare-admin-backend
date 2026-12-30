@@ -8,28 +8,23 @@ import json
 from datetime import datetime, timezone, date
 
 from app.database import get_db, engine
-from app.models.claims import Claim, ClaimLine
+from app.models.claims import Claim
 from app.models.billing import ClaimAdjudicationLog
-from app.models.reference import TariffCode, ICD10Code
 from app.models.auth import User, AuditLog
 from app.schemas.claims import (
     ClaimCreate, ClaimAdjudicate, ClaimOverride,
     ClaimResponse, PaginatedClaimsResponse, RulesEngineResult, AuditTrailEntry
 )
 from app.auth.dependencies import get_current_user, _effective_scheme_id
+from app.services.claim_ingest_service import ClaimIngestService
 from app.services.rules_engine import run_rules_engine, run_full_adjudication
-from app.constants import Role, ClaimStatus, AuditAction
+from app.constants import Role, ClaimSource, ClaimStatus, AuditAction
 from app.repositories import ClaimRepository
 
 import logging
 logger = logging.getLogger("app.claims")
 
 router = APIRouter(prefix="/api/v1/claims", tags=["claims"])
-
-
-def generate_claim_number(sequence: int) -> str:
-    now = datetime.now()
-    return f"CLM-{now.strftime('%Y%m')}-{sequence:06d}"
 
 
 def load_claim_with_relations(db: AsyncSession):
@@ -47,75 +42,7 @@ async def create_claim(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    count_result = await db.execute(select(func.count(Claim.id)))
-    count = count_result.scalar() + 1
-    claim_number = generate_claim_number(count)
-
-    total_billed = sum(line.billed_amount for line in claim_data.lines)
-
-    # Check for PMB
-    is_pmb = False
-    for line in claim_data.lines:
-        if line.icd10_code:
-            icd_result = await db.execute(
-                select(ICD10Code).where(ICD10Code.code == line.icd10_code, ICD10Code.is_pmb == True)
-            )
-            if icd_result.scalar_one_or_none():
-                is_pmb = True
-                break
-
-    claim = Claim(
-        claim_number=claim_number,
-        scheme_id=claim_data.scheme_id,
-        member_id=claim_data.member_id,
-        dependant_id=claim_data.dependant_id,
-        provider_id=claim_data.provider_id,
-        auth_number=claim_data.auth_number,
-        date_of_service_from=claim_data.date_of_service_from,
-        date_of_service_to=claim_data.date_of_service_to,
-        date_received=date.today(),
-        claim_type=claim_data.claim_type,
-        status=ClaimStatus.RECEIVED,
-        total_billed=total_billed,
-        is_pmb=is_pmb,
-    )
-    db.add(claim)
-    await db.flush()
-
-    for line_data in claim_data.lines:
-        # Get NHRPL rate
-        nhrpl_rate = None
-        tariff_result = await db.execute(
-            select(TariffCode).where(TariffCode.code == line_data.tariff_code)
-        )
-        tariff = tariff_result.scalar_one_or_none()
-        if tariff:
-            nhrpl_rate = tariff.nhrpl_rate
-
-        # Check if PMB line
-        is_pmb_line = False
-        if line_data.icd10_code:
-            icd_result = await db.execute(
-                select(ICD10Code).where(ICD10Code.code == line_data.icd10_code, ICD10Code.is_pmb == True)
-            )
-            is_pmb_line = icd_result.scalar_one_or_none() is not None
-
-        line = ClaimLine(
-            claim_id=claim.id,
-            tariff_code=line_data.tariff_code,
-            description=line_data.description,
-            icd10_code=line_data.icd10_code,
-            quantity=line_data.quantity,
-            billed_amount=line_data.billed_amount,
-            nhrpl_rate=nhrpl_rate,
-            is_pmb_line=is_pmb_line,
-        )
-        db.add(line)
-
-    await db.commit()
-
-    result = await db.execute(load_claim_with_relations(db).where(Claim.id == claim.id))
-    return result.scalar_one()
+    return await ClaimIngestService().ingest(claim_data, current_user, ClaimSource.API_MANUAL, db)
 
 
 @router.get("", response_model=PaginatedClaimsResponse)

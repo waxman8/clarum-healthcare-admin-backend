@@ -1,6 +1,7 @@
 from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, Date, func
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
+from app.constants import ClaimSource
 from app.database import Base
 
 
@@ -19,6 +20,7 @@ class Claim(Base):
     date_received = Column(Date, nullable=False)
     claim_type = Column(String(50), nullable=False)
     status = Column(String(30), nullable=False, default="received")
+    source = Column(String(30), nullable=False, default=ClaimSource.API_MANUAL, server_default=ClaimSource.API_MANUAL)
     total_billed = Column(Integer, nullable=False, default=0)  # cents
     total_approved = Column(Integer, nullable=False, default=0)  # cents
     total_member_liability = Column(Integer, nullable=False, default=0)  # cents

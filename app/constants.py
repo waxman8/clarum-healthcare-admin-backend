@@ -108,6 +108,15 @@ class ClaimStatus:
     PAID = "paid"
 
 
+class ClaimSource:
+    API_MANUAL = "API_MANUAL"
+    MEMBER_SUBMISSION = "MEMBER_SUBMISSION"
+    SWITCH_BATCH = "SWITCH_BATCH"
+    SEED = "SEED"
+
+    ALL = [API_MANUAL, MEMBER_SUBMISSION, SWITCH_BATCH, SEED]
+
+
 class RecoveryType:
     COB = "COB"
     RAF = "RAF"
