@@ -135,3 +135,28 @@ async def test_system_hold(db_session, claim):
     rec = await service.hold(c, ClaimHoldReason.DUPLICATE_SUSPECTED, "auto", None)
     assert rec.held_by_user_id is None
     assert c.status == ClaimStatus.HOLD
+
+
+async def override(client, headers, claim_id, status=ClaimStatus.APPROVED):
+    return await client.post(f"/api/v1/claims/{claim_id}/override", json={"reason": "Manual", "override_status": status}, headers=headers)
+
+
+async def test_override_blocked_on_held_claim(client, scheme_admin_headers, claim):
+    h = scheme_admin_headers
+    await hold(client, h, claim.id)
+    r = await override(client, h, claim.id)
+    assert r.status_code == 400
+    assert "Release it" in r.json()["detail"]
+    assert await status_of(client, h, claim.id) == ClaimStatus.HOLD
+    holds = (await client.get(f"/api/v1/claims/{claim.id}/holds", headers=h)).json()
+    assert holds[0]["released_at"] is None
+
+    assert (await release(client, h, claim.id, action=ClaimHoldResolution.REJECT, reason="nope")).status_code == 200
+    r = await override(client, h, claim.id)
+    assert r.status_code == 200 and r.json()["status"] == ClaimStatus.APPROVED
+
+
+async def test_override_cannot_set_hold(client, scheme_admin_headers, claim):
+    r = await override(client, scheme_admin_headers, claim.id, ClaimStatus.HOLD)
+    assert r.status_code == 400
+    assert await status_of(client, scheme_admin_headers, claim.id) == ClaimStatus.RECEIVED
