@@ -286,8 +286,7 @@ async def override_claim(
     if current_user.role not in Role.CAN_OVERRIDE_CLAIM:
         raise HTTPException(status_code=403, detail="Not authorised to override claims")
 
-    result = await db.execute(load_claim_with_relations(db).where(Claim.id == claim_id))
-    claim = result.scalar_one_or_none()
+    claim = await ClaimRepository(db).get_by_id(claim_id, scheme_id=_effective_scheme_id(current_user))
     if not claim:
         raise HTTPException(status_code=404, detail="Claim not found")
 
@@ -302,7 +301,7 @@ async def override_claim(
 
     audit = AuditLog(
         user_id=current_user.id,
-        scheme_id=current_user.scheme_id,
+        scheme_id=claim.scheme_id,
         entity_type="claim",
         entity_id=claim_id,
         action=AuditAction.OVERRIDE,
@@ -322,6 +321,10 @@ async def get_claim_audit_trail(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    claim = await ClaimRepository(db).get_by_id(claim_id, scheme_id=_effective_scheme_id(current_user))
+    if not claim:
+        raise HTTPException(status_code=404, detail="Claim not found")
+
     result = await db.execute(
         select(AuditLog)
         .where(AuditLog.entity_type == "claim", AuditLog.entity_id == claim_id)
@@ -407,8 +410,7 @@ async def get_claim_rules_engine(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(load_claim_with_relations(db).where(Claim.id == claim_id))
-    claim = result.scalar_one_or_none()
+    claim = await ClaimRepository(db).get_by_id(claim_id, scheme_id=_effective_scheme_id(current_user))
     if not claim:
         raise HTTPException(status_code=404, detail="Claim not found")
 
