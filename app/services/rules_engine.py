@@ -34,7 +34,8 @@ from app.models.providers import Provider
 from app.models.reference import ICD10Code, PlanOption, TariffCode
 from app.schemas.claims import RulesEngineResult
 from app.services import benefit_balance_service, network_validator
-from app.constants import BenefitBucket, ChronicStatus, DayToDayType, MemberStatus, PipelineStatus
+from app.services.duplicate_detector import DuplicateDetector
+from app.constants import DuplicateStatus, BenefitBucket, ChronicStatus, DayToDayType, MemberStatus, PipelineStatus
 
 
 # ---------------------------------------------------------------------------
@@ -265,6 +266,7 @@ async def _stage1_admin(
         .join(Claim)
         .where(
             and_(
+                Claim.scheme_id == ctx.scheme_id,
                 Claim.member_id == claim.member_id,
                 Claim.provider_id == claim.provider_id,
                 Claim.date_of_service_from >= thirty_days_ago,
@@ -272,13 +274,23 @@ async def _stage1_admin(
                 ClaimLine.tariff_code.in_(tariff_codes),
             )
         )
+        .limit(1)
     )
     dup_res = await db.execute(dup_query)
-    if dup_res.scalar_one_or_none():
+    if dup_res.first():
         results.append(StageResult(1, "ADMIN", "ADM004", "FLAG",
                                    {"window_days": 30}))
     else:
         results.append(StageResult(1, "ADMIN", "ADM004", "PASS", {}))
+
+    # DUP001: Soft duplicate (same member, provider and service date, different tariffs)
+    duplicate = await DuplicateDetector(db).check(claim)
+    if duplicate.status == DuplicateStatus.SUSPECT:
+        results.append(StageResult(1, "ADMIN", DuplicateStatus.RULE_CODE, PipelineStatus.FLAG, {
+            "message": f"Possible duplicate of {', '.join(duplicate.match_numbers)}: same service date, different tariff codes",
+            "duplicate_status": duplicate.status,
+            "matches": duplicate.matches,
+        }))
 
     # ADM005: Stale claim (>4 months for regular; >12 months for PMB)
     stale_threshold = dos + timedelta(days=120)
@@ -321,7 +333,7 @@ async def _stage2_industry(
         if state.icd10_code:
             icd = ctx.icd10_map.get(state.icd10_code)
             if not icd:
-                results.append(StageResult(1, "INDUSTRY", "IND001", "FAIL",
+                results.append(StageResult(2, "INDUSTRY", "IND001", "FAIL",
                                            {"icd10_code": state.icd10_code,
                                             "reason": "Code not found"}, line_id))
                 state.status = "FAIL"
@@ -951,8 +963,10 @@ async def run_rules_engine(
         )
         if claim_id:
             dup_query = dup_query.where(Claim.id != claim_id)
-        dup_res = await db.execute(dup_query)
-        if dup_res.scalar_one_or_none():
+        if member:
+            dup_query = dup_query.where(Claim.scheme_id == member.scheme_id)
+        dup_res = await db.execute(dup_query.limit(1))
+        if dup_res.first():
             duplicate_found = True
             break
 

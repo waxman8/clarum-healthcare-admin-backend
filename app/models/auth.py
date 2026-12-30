@@ -2,7 +2,7 @@ from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, T
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.database import Base
-from app.constants import PasswordResetTokenStatus
+from app.constants import ExGratiaCap, PasswordResetTokenStatus
 from app.models.mixins import MultiTenant, Auditable
 
 
@@ -14,6 +14,7 @@ class Scheme(Base):
     code = Column(String(20), unique=True, nullable=False)
     registration_number = Column(String(100), unique=True, nullable=False)
     cms_accreditation_number = Column(String(100), nullable=True)
+    ex_gratia_cap_cents = Column(Integer, nullable=False, default=ExGratiaCap.DEFAULT_CENTS, server_default=str(ExGratiaCap.DEFAULT_CENTS))
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 

@@ -8,28 +8,28 @@ import json
 from datetime import datetime, timezone, date
 
 from app.database import get_db, engine
-from app.models.claims import Claim, ClaimLine
+from app.models.claims import Claim
 from app.models.billing import ClaimAdjudicationLog
-from app.models.reference import TariffCode, ICD10Code
 from app.models.auth import User, AuditLog
 from app.schemas.claims import (
     ClaimCreate, ClaimAdjudicate, ClaimOverride,
     ClaimResponse, PaginatedClaimsResponse, RulesEngineResult, AuditTrailEntry
 )
 from app.auth.dependencies import get_current_user, _effective_scheme_id
+from app.services.claim_ingest_service import ClaimIngestService
 from app.services.rules_engine import run_rules_engine, run_full_adjudication
-from app.constants import Role, ClaimStatus, AuditAction
+from app.constants import Role, ClaimSource, ClaimStatus, AuditAction, ClaimHoldReason, ClaimHoldResolution
+from app.schemas.claim_holds import ClaimHoldCreate, ClaimHoldRead, ClaimReleaseRequest
+from app.repositories.claim_hold import ClaimHoldRepository, open_hold_claim_ids
+from app.services.claim_hold_service import ClaimHoldService
+from app.schemas.claim_trace import TraceStage
+from app.services.claim_trace_service import ClaimTraceService
 from app.repositories import ClaimRepository
 
 import logging
 logger = logging.getLogger("app.claims")
 
 router = APIRouter(prefix="/api/v1/claims", tags=["claims"])
-
-
-def generate_claim_number(sequence: int) -> str:
-    now = datetime.now()
-    return f"CLM-{now.strftime('%Y%m')}-{sequence:06d}"
 
 
 def load_claim_with_relations(db: AsyncSession):
@@ -47,75 +47,7 @@ async def create_claim(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    count_result = await db.execute(select(func.count(Claim.id)))
-    count = count_result.scalar() + 1
-    claim_number = generate_claim_number(count)
-
-    total_billed = sum(line.billed_amount for line in claim_data.lines)
-
-    # Check for PMB
-    is_pmb = False
-    for line in claim_data.lines:
-        if line.icd10_code:
-            icd_result = await db.execute(
-                select(ICD10Code).where(ICD10Code.code == line.icd10_code, ICD10Code.is_pmb == True)
-            )
-            if icd_result.scalar_one_or_none():
-                is_pmb = True
-                break
-
-    claim = Claim(
-        claim_number=claim_number,
-        scheme_id=claim_data.scheme_id,
-        member_id=claim_data.member_id,
-        dependant_id=claim_data.dependant_id,
-        provider_id=claim_data.provider_id,
-        auth_number=claim_data.auth_number,
-        date_of_service_from=claim_data.date_of_service_from,
-        date_of_service_to=claim_data.date_of_service_to,
-        date_received=date.today(),
-        claim_type=claim_data.claim_type,
-        status=ClaimStatus.RECEIVED,
-        total_billed=total_billed,
-        is_pmb=is_pmb,
-    )
-    db.add(claim)
-    await db.flush()
-
-    for line_data in claim_data.lines:
-        # Get NHRPL rate
-        nhrpl_rate = None
-        tariff_result = await db.execute(
-            select(TariffCode).where(TariffCode.code == line_data.tariff_code)
-        )
-        tariff = tariff_result.scalar_one_or_none()
-        if tariff:
-            nhrpl_rate = tariff.nhrpl_rate
-
-        # Check if PMB line
-        is_pmb_line = False
-        if line_data.icd10_code:
-            icd_result = await db.execute(
-                select(ICD10Code).where(ICD10Code.code == line_data.icd10_code, ICD10Code.is_pmb == True)
-            )
-            is_pmb_line = icd_result.scalar_one_or_none() is not None
-
-        line = ClaimLine(
-            claim_id=claim.id,
-            tariff_code=line_data.tariff_code,
-            description=line_data.description,
-            icd10_code=line_data.icd10_code,
-            quantity=line_data.quantity,
-            billed_amount=line_data.billed_amount,
-            nhrpl_rate=nhrpl_rate,
-            is_pmb_line=is_pmb_line,
-        )
-        db.add(line)
-
-    await db.commit()
-
-    result = await db.execute(load_claim_with_relations(db).where(Claim.id == claim.id))
-    return result.scalar_one()
+    return await ClaimIngestService().ingest(claim_data, current_user, ClaimSource.API_MANUAL, db)
 
 
 @router.get("", response_model=PaginatedClaimsResponse)
@@ -123,6 +55,7 @@ async def list_claims(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     status: Optional[str] = None,
+    hold_reason: Optional[str] = None,
     member_id: Optional[int] = None,
     dependant_id: Optional[int] = None,
     provider_id: Optional[int] = None,
@@ -140,6 +73,10 @@ async def list_claims(
         query = query.where(Claim.scheme_id == _sid)
     if status:
         query = query.where(Claim.status == status)
+    if hold_reason:
+        if hold_reason not in ClaimHoldReason.ALL:
+            raise HTTPException(status_code=400, detail="Invalid hold reason")
+        query = query.where(Claim.id.in_(open_hold_claim_ids(hold_reason, _sid)))
     if member_id:
         query = query.where(Claim.member_id == member_id)
     if dependant_id:
@@ -158,6 +95,8 @@ async def list_claims(
         base_count = base_count.where(Claim.scheme_id == _sid)
     if status:
         base_count = base_count.where(Claim.status == status)
+    if hold_reason:
+        base_count = base_count.where(Claim.id.in_(open_hold_claim_ids(hold_reason, _sid)))
     if member_id:
         base_count = base_count.where(Claim.member_id == member_id)
     if dependant_id:
@@ -283,6 +222,60 @@ async def adjudicate_claim(
     return {"claim_id": claim_id, "status": ClaimStatus.IN_ADJUDICATION, "message": "Adjudication queued"}
 
 
+def get_hold_service(db: AsyncSession = Depends(get_db)) -> ClaimHoldService:
+    return ClaimHoldService(ClaimHoldRepository(db), ClaimRepository(db))
+
+
+def _require_hold_role(current_user: User) -> None:
+    if current_user.role not in Role.CAN_HOLD_CLAIM:
+        raise HTTPException(status_code=403, detail="Not authorised to hold or release claims")
+
+
+@router.post("/{claim_id}/hold", response_model=ClaimHoldRead)
+async def hold_claim(
+    claim_id: int,
+    payload: ClaimHoldCreate,
+    service: ClaimHoldService = Depends(get_hold_service),
+    current_user: User = Depends(get_current_user),
+):
+    _require_hold_role(current_user)
+    claim = await service.get_claim(claim_id, _effective_scheme_id(current_user))
+    return await service.hold(claim, payload.reason, payload.notes, current_user)
+
+
+@router.post("/{claim_id}/release", response_model=ClaimHoldRead)
+async def release_claim(
+    claim_id: int,
+    payload: ClaimReleaseRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    service: ClaimHoldService = Depends(get_hold_service),
+    current_user: User = Depends(get_current_user),
+):
+    _require_hold_role(current_user)
+    claim = await service.get_claim(claim_id, _effective_scheme_id(current_user))
+    if payload.action == ClaimHoldResolution.PROCEED:
+        hold = await service.release_and_proceed(claim, current_user, payload.notes, payload.reason)
+        # Commit before queueing so the background session sees the released claim.
+        await db.commit()
+        background_tasks.add_task(_run_adjudication_background, claim_id, current_user.id)
+        return hold
+    if payload.action == ClaimHoldResolution.REJECT:
+        return await service.release_and_reject(claim, current_user, payload.reason, payload.notes)
+    raise HTTPException(status_code=400, detail="Invalid release action")
+
+
+@router.get("/{claim_id}/holds", response_model=list[ClaimHoldRead])
+async def list_claim_holds(
+    claim_id: int,
+    service: ClaimHoldService = Depends(get_hold_service),
+    current_user: User = Depends(get_current_user),
+):
+    _require_hold_role(current_user)
+    claim = await service.get_claim(claim_id, _effective_scheme_id(current_user))
+    return await service.list_holds(claim)
+
+
 @router.post("/{claim_id}/override", response_model=ClaimResponse)
 async def override_claim(
     claim_id: int,
@@ -293,10 +286,14 @@ async def override_claim(
     if current_user.role not in Role.CAN_OVERRIDE_CLAIM:
         raise HTTPException(status_code=403, detail="Not authorised to override claims")
 
-    result = await db.execute(load_claim_with_relations(db).where(Claim.id == claim_id))
-    claim = result.scalar_one_or_none()
+    claim = await ClaimRepository(db).get_by_id(claim_id, scheme_id=_effective_scheme_id(current_user))
     if not claim:
         raise HTTPException(status_code=404, detail="Claim not found")
+
+    if claim.status == ClaimStatus.HOLD:
+        raise HTTPException(status_code=400, detail="Claim is on hold. Release it before overriding its status")
+    if override_data.override_status == ClaimStatus.HOLD:
+        raise HTTPException(status_code=400, detail="Use the hold endpoint to put a claim on hold")
 
     old_status = claim.status
     claim.status = override_data.override_status
@@ -304,7 +301,7 @@ async def override_claim(
 
     audit = AuditLog(
         user_id=current_user.id,
-        scheme_id=current_user.scheme_id,
+        scheme_id=claim.scheme_id,
         entity_type="claim",
         entity_id=claim_id,
         action=AuditAction.OVERRIDE,
@@ -324,6 +321,10 @@ async def get_claim_audit_trail(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    claim = await ClaimRepository(db).get_by_id(claim_id, scheme_id=_effective_scheme_id(current_user))
+    if not claim:
+        raise HTTPException(status_code=404, detail="Claim not found")
+
     result = await db.execute(
         select(AuditLog)
         .where(AuditLog.entity_type == "claim", AuditLog.entity_id == claim_id)
@@ -391,14 +392,25 @@ async def get_adjudication_log(
     }
 
 
+@router.get("/{claim_id}/trace", response_model=list[TraceStage])
+async def get_claim_trace(
+    claim_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role not in Role.CAN_ADJUDICATE:
+        raise HTTPException(status_code=403, detail="Not authorised to view the adjudication trace")
+    service = ClaimTraceService(ClaimRepository(db))
+    return await service.get_trace(claim_id, _effective_scheme_id(current_user))
+
+
 @router.get("/{claim_id}/rules")
 async def get_claim_rules_engine(
     claim_id: int,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(load_claim_with_relations(db).where(Claim.id == claim_id))
-    claim = result.scalar_one_or_none()
+    claim = await ClaimRepository(db).get_by_id(claim_id, scheme_id=_effective_scheme_id(current_user))
     if not claim:
         raise HTTPException(status_code=404, detail="Claim not found")
 

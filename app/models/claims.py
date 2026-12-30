@@ -1,7 +1,9 @@
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, Date, func
+from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, Date, Text, func
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
+from app.constants import ClaimSource
 from app.database import Base
+from app.models.mixins import Auditable, MultiTenant, StatusHistory
 
 
 class Claim(Base):
@@ -19,6 +21,7 @@ class Claim(Base):
     date_received = Column(Date, nullable=False)
     claim_type = Column(String(50), nullable=False)
     status = Column(String(30), nullable=False, default="received")
+    source = Column(String(30), nullable=False, default=ClaimSource.API_MANUAL, server_default=ClaimSource.API_MANUAL)
     total_billed = Column(Integer, nullable=False, default=0)  # cents
     total_approved = Column(Integer, nullable=False, default=0)  # cents
     total_member_liability = Column(Integer, nullable=False, default=0)  # cents
@@ -64,3 +67,32 @@ class ClaimLine(Base):
 
     claim = relationship("Claim", back_populates="lines")
     nappi = relationship("NappiCode")
+
+
+class ClaimHold(Base, MultiTenant, Auditable):
+    __tablename__ = "claim_holds"
+
+    id = Column(Integer, primary_key=True, index=True)
+    claim_id = Column(Integer, nullable=False, index=True)  # logical FK -> claims
+    reason = Column(String(30), nullable=False)
+    notes = Column(Text, nullable=True)
+    held_by_user_id = Column(Integer, nullable=True)  # NULL for system holds
+    held_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    released_by_user_id = Column(Integer, nullable=True)
+    released_at = Column(DateTime(timezone=True), nullable=True)
+    resolution = Column(String(30), nullable=True)
+    release_reason = Column(String(500), nullable=True)
+    release_notes = Column(Text, nullable=True)
+
+
+class ExGratiaOverride(Base, MultiTenant, Auditable, StatusHistory):
+    __tablename__ = "ex_gratia_overrides"
+
+    id = Column(Integer, primary_key=True, index=True)
+    claim_id = Column(Integer, nullable=False, index=True)  # logical FK -> claims
+    proposed_by_user_id = Column(Integer, nullable=False)
+    proposed_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    reason = Column(String(500), nullable=False)
+    amount_cents = Column(Integer, nullable=False)
+    approved_by_user_id = Column(Integer, nullable=True)
+    approved_at = Column(DateTime(timezone=True), nullable=True)
