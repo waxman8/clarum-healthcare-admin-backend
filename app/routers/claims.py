@@ -289,6 +289,11 @@ async def override_claim(
     if not claim:
         raise HTTPException(status_code=404, detail="Claim not found")
 
+    if claim.status == ClaimStatus.HOLD:
+        raise HTTPException(status_code=400, detail="Claim is on hold. Release it before overriding its status")
+    if override_data.override_status == ClaimStatus.HOLD:
+        raise HTTPException(status_code=400, detail="Use the hold endpoint to put a claim on hold")
+
     old_status = claim.status
     claim.status = override_data.override_status
     claim.updated_at = datetime.now(timezone.utc)
