@@ -47,7 +47,7 @@ class ClaimTraceService:
         if not logs:
             return []
 
-        lines = {line.id: line for line in claim.lines}
+        lines = {line.id: line for line in claim.lines if line.benefit_bucket != BenefitBucket.EX_GRATIA_POOL}
         running = {line_id: line.billed_amount or 0 for line_id, line in lines.items()}
         buckets: Dict[int, str] = {}
         grouped: Dict[str, List[ClaimAdjudicationLog]] = {}

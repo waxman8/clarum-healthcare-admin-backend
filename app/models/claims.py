@@ -3,7 +3,7 @@ from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.constants import ClaimSource
 from app.database import Base
-from app.models.mixins import Auditable, MultiTenant
+from app.models.mixins import Auditable, MultiTenant, StatusHistory
 
 
 class Claim(Base):
@@ -83,3 +83,16 @@ class ClaimHold(Base, MultiTenant, Auditable):
     resolution = Column(String(30), nullable=True)
     release_reason = Column(String(500), nullable=True)
     release_notes = Column(Text, nullable=True)
+
+
+class ExGratiaOverride(Base, MultiTenant, Auditable, StatusHistory):
+    __tablename__ = "ex_gratia_overrides"
+
+    id = Column(Integer, primary_key=True, index=True)
+    claim_id = Column(Integer, nullable=False, index=True)  # logical FK -> claims
+    proposed_by_user_id = Column(Integer, nullable=False)
+    proposed_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    reason = Column(String(500), nullable=False)
+    amount_cents = Column(Integer, nullable=False)
+    approved_by_user_id = Column(Integer, nullable=True)
+    approved_at = Column(DateTime(timezone=True), nullable=True)

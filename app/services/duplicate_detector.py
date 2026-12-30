@@ -4,10 +4,10 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import List
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants import ClaimStatus, DuplicateStatus
+from app.constants import BenefitBucket, ClaimStatus, DuplicateStatus
 from app.models.claims import Claim, ClaimLine
 
 
@@ -43,7 +43,10 @@ class DuplicateDetector:
 
         ids = [c.id for c in candidates]
         rows = (await self.db.execute(
-            select(ClaimLine.claim_id, ClaimLine.tariff_code).where(ClaimLine.claim_id.in_(ids + [claim.id]))
+            select(ClaimLine.claim_id, ClaimLine.tariff_code).where(
+                ClaimLine.claim_id.in_(ids + [claim.id]),
+                or_(ClaimLine.benefit_bucket.is_(None), ClaimLine.benefit_bucket != BenefitBucket.EX_GRATIA_POOL),
+            )
         )).all()
         codes: dict[int, list[str]] = defaultdict(list)
         for claim_id, code in rows:

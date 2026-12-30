@@ -74,6 +74,11 @@ class ClaimHoldService:
         await self._close(claim, hold, actor, ClaimHoldResolution.REJECT, ClaimStatus.REJECTED, notes, reason)
         return hold
 
+    async def close_for_ex_gratia(self, claim: Claim, actor: User, reason: str) -> ClaimHold:
+        hold = await self._open_hold(claim)
+        await self._close(claim, hold, actor, ClaimHoldResolution.EX_GRATIA, ClaimStatus.PARTIAL, None, reason)
+        return hold
+
     async def _open_hold(self, claim: Claim) -> ClaimHold:
         if claim.status != ClaimStatus.HOLD:
             raise HTTPException(status_code=400, detail="Claim is not on hold")

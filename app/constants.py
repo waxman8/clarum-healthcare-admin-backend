@@ -42,6 +42,8 @@ class Role:
     CAN_RECORD_CONSENT = [SUPER_ADMIN, SCHEME_ADMIN, CALL_CENTRE_AGENT, INFO_OFFICER]
     CAN_MANAGE_NOMINEES = [SUPER_ADMIN, SCHEME_ADMIN, CALL_CENTRE_AGENT]
     CAN_HOLD_CLAIM = [SUPER_ADMIN, SCHEME_ADMIN, CLAIMS_PROCESSOR]
+    CAN_PROPOSE_EX_GRATIA = [CLAIMS_PROCESSOR, SUPER_ADMIN]
+    CAN_APPROVE_EX_GRATIA = [SCHEME_ADMIN, SUPER_ADMIN]
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +138,7 @@ class ClaimHoldResolution:
 
     ALL = [PROCEED, REJECT]
     REJECTION_CODE = "HOLD_REJECT"
+    EX_GRATIA = "EX_GRATIA"
 
 
 class DuplicateStatus:
@@ -164,6 +167,22 @@ class TraceStatus:
     PARTIAL = "partial"
     REJECT = "reject"
     SKIPPED = "skipped"
+
+
+class ExGratiaStatus:
+    PROPOSED = "PROPOSED"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    PAID = "PAID"
+
+    ALL = [PROPOSED, APPROVED, REJECTED, PAID]
+    GRANTED = [APPROVED, PAID]
+
+
+class ExGratiaCap:
+    DEFAULT_CENTS = 5000000  # R50,000 per claim
+    MAX_CENTS = 1000000000
+    TARIFF_CODE = "EXGRATIA"
 
 
 class RecoveryType:
@@ -237,10 +256,11 @@ class BenefitBucket:
     WELLNESS = "WELLNESS"
     PMB_RISK = "PMB_RISK"
     MEMBER_LIABILITY = "MEMBER_LIABILITY"
+    EX_GRATIA_POOL = "EX_GRATIA_POOL"
 
     # Buckets that decrement benefit_balance (not funded from risk/member pocket)
     TRACKED = [HOSPITAL, DAY_TO_DAY, SAVINGS, CHRONIC, ONCOLOGY, WELLNESS]
-    NOT_DECREMENTED = [PMB_RISK, MEMBER_LIABILITY]
+    NOT_DECREMENTED = [PMB_RISK, MEMBER_LIABILITY, EX_GRATIA_POOL]
 
 
 # ---------------------------------------------------------------------------
@@ -317,11 +337,15 @@ class AuditAction:
     DECIDE = "DECIDE"
     HOLD = "HOLD"
     RELEASE = "RELEASE"
+    EX_GRATIA_PROPOSE = "EX_GRATIA_PROPOSE"
+    EX_GRATIA_APPROVE = "EX_GRATIA_APPROVE"
+    EX_GRATIA_REJECT = "EX_GRATIA_REJECT"
 
     ALL = [
         CREATE, UPDATE, DELETE, TRANSITION, LOGIN, LOGOUT,
         ROLE_CHANGE, ACTIVATE, DEACTIVATE, NAME_CHANGE, RESET,
-        ADJUDICATE, OVERRIDE, RESOLVE, DECIDE, HOLD, RELEASE
+        ADJUDICATE, OVERRIDE, RESOLVE, DECIDE, HOLD, RELEASE,
+        EX_GRATIA_PROPOSE, EX_GRATIA_APPROVE, EX_GRATIA_REJECT
     ]
 # MFA audit actions
 # ---------------------------------------------------------------------------

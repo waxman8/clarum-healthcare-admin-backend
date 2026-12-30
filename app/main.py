@@ -19,6 +19,7 @@ from app.routers import broker_commission_scale, broker_appointment_allocation
 from app.routers import member_employer_history
 from app.routers import recovery_cases
 from app.routers import beneficiary_nomination
+from app.routers import ex_gratia
 # Import all models so SQLAlchemy Base.metadata and Alembic see every table
 from app.models import auth as auth_models  # noqa: F401
 from app.models import members as member_models  # noqa: F401
@@ -152,6 +153,7 @@ app.include_router(member_employer_history.router)
 app.include_router(recovery_cases.router)
 app.include_router(beneficiary_nomination.router)
 app.include_router(audit_log.router)
+app.include_router(ex_gratia.router)
 
 
 @app.get("/health")
