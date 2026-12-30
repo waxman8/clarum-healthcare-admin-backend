@@ -12,12 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth.dependencies import _effective_scheme_id
-from app.constants import ClaimSource, ClaimStatus
+from app.constants import ClaimHoldReason, ClaimSource, ClaimStatus, DuplicateStatus
 from app.models.auth import User
 from app.models.claims import Claim, ClaimLine
 from app.models.members import Dependant, Member
 from app.models.reference import ICD10Code, TariffCode
+from app.repositories.claim import ClaimRepository
+from app.repositories.claim_hold import ClaimHoldRepository
 from app.schemas.claims import ClaimCreate
+from app.services.claim_hold_service import ClaimHoldService
+from app.services.duplicate_detector import DuplicateDetector
 
 
 def generate_claim_number(sequence: int) -> str:
@@ -141,4 +145,15 @@ class ClaimIngestService:
             .where(Claim.id == claim.id, Claim.scheme_id == payload.scheme_id)
             .execution_options(populate_existing=True)
         )
-        return result.scalar_one()
+        claim = result.scalar_one()
+
+        duplicate = await DuplicateDetector(db).check(claim)
+        if duplicate.status == DuplicateStatus.DUPLICATE:
+            hold_service = ClaimHoldService(ClaimHoldRepository(db), ClaimRepository(db))
+            await hold_service.hold(
+                claim,
+                ClaimHoldReason.DUPLICATE_SUSPECTED,
+                f"Possible duplicate of {', '.join(duplicate.match_numbers)}",
+                None,
+            )
+        return claim

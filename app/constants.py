@@ -138,6 +138,15 @@ class ClaimHoldResolution:
     REJECTION_CODE = "HOLD_REJECT"
 
 
+class DuplicateStatus:
+    OK = "OK"
+    SUSPECT = "SUSPECT"
+    DUPLICATE = "DUPLICATE"
+
+    LOOKBACK_DAYS = 90
+    RULE_CODE = "DUP001"
+
+
 class RecoveryType:
     COB = "COB"
     RAF = "RAF"

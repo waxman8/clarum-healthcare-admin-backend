@@ -57,7 +57,8 @@ async def test_ingest_happy_path(db_session, seed_scheme_admin_user, reference_d
     assert len(claim.lines) == 2
     assert claim.member is not None and claim.provider is not None
 
-    second = await service.ingest(make_payload(), seed_scheme_admin_user, ClaimSource.SWITCH_BATCH, db_session)
+    second = await service.ingest(make_payload(date_of_service_from=date(2026, 3, 2), date_of_service_to=date(2026, 3, 2)),
+                                  seed_scheme_admin_user, ClaimSource.SWITCH_BATCH, db_session)
     assert second.claim_number.endswith("-000002")
     assert second.source == ClaimSource.SWITCH_BATCH
 
