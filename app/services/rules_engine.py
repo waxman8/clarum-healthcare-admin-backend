@@ -333,7 +333,7 @@ async def _stage2_industry(
         if state.icd10_code:
             icd = ctx.icd10_map.get(state.icd10_code)
             if not icd:
-                results.append(StageResult(1, "INDUSTRY", "IND001", "FAIL",
+                results.append(StageResult(2, "INDUSTRY", "IND001", "FAIL",
                                            {"icd10_code": state.icd10_code,
                                             "reason": "Code not found"}, line_id))
                 state.status = "FAIL"

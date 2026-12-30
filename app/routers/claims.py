@@ -22,6 +22,8 @@ from app.constants import Role, ClaimSource, ClaimStatus, AuditAction, ClaimHold
 from app.schemas.claim_holds import ClaimHoldCreate, ClaimHoldRead, ClaimReleaseRequest
 from app.repositories.claim_hold import ClaimHoldRepository, open_hold_claim_ids
 from app.services.claim_hold_service import ClaimHoldService
+from app.schemas.claim_trace import TraceStage
+from app.services.claim_trace_service import ClaimTraceService
 from app.repositories import ClaimRepository
 
 import logging
@@ -380,6 +382,18 @@ async def get_adjudication_log(
         "claim_id": claim_id,
         "stages": list(stages.values()),
     }
+
+
+@router.get("/{claim_id}/trace", response_model=list[TraceStage])
+async def get_claim_trace(
+    claim_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role not in Role.CAN_ADJUDICATE:
+        raise HTTPException(status_code=403, detail="Not authorised to view the adjudication trace")
+    service = ClaimTraceService(ClaimRepository(db))
+    return await service.get_trace(claim_id, _effective_scheme_id(current_user))
 
 
 @router.get("/{claim_id}/rules")

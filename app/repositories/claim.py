@@ -7,6 +7,7 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.billing import ClaimAdjudicationLog
 from app.models.claims import Claim, ClaimLine
 
 
@@ -34,6 +35,15 @@ class ClaimRepository:
             q = q.where(Claim.scheme_id == scheme_id)
         result = await self.db.execute(q)
         return result.scalar_one_or_none()
+
+    async def list_adjudication_logs(self, claim_id: int, scheme_id: int) -> list[ClaimAdjudicationLog]:
+        q = (
+            select(ClaimAdjudicationLog)
+            .join(Claim, Claim.id == ClaimAdjudicationLog.claim_id)
+            .where(Claim.id == claim_id, Claim.scheme_id == scheme_id)
+            .order_by(ClaimAdjudicationLog.id)
+        )
+        return list((await self.db.execute(q)).scalars().all())
 
     async def list(
         self,

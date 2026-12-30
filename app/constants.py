@@ -147,6 +147,25 @@ class DuplicateStatus:
     RULE_CODE = "DUP001"
 
 
+class RulesEngineStage:
+    ADMIN = "ADMIN"
+    INDUSTRY = "INDUSTRY"
+    PMB = "PMB"
+    CLINICAL = "CLINICAL"
+    SCHEME = "SCHEME"
+    PMB_OVERRIDE = "PMB_OVERRIDE"
+    RATE_CALC = "RATE_CALC"
+
+    ORDER = [ADMIN, INDUSTRY, PMB, CLINICAL, SCHEME, PMB_OVERRIDE, RATE_CALC]
+
+
+class TraceStatus:
+    PASS = "pass"
+    PARTIAL = "partial"
+    REJECT = "reject"
+    SKIPPED = "skipped"
+
+
 class RecoveryType:
     COB = "COB"
     RAF = "RAF"
